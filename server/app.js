@@ -45,15 +45,25 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
     }
     const leadTeam = TEAMS.includes(team) ? team : 'sales';
 
+    // The unique index on submission_id decides which request wins, even across Lambda copies.
+    const submissionId = submission_id || null;
+    const result = db
+      .prepare(
+        `INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (submission_id) DO NOTHING`,
+      )
+      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submissionId);
+
+    if (result.changes === 0) {
+      const existing = db.prepare('SELECT id FROM leads WHERE submission_id = ?').get(submissionId);
+      return res.status(200).json({ id: existing.id });
+    }
+
     await mailer.send({
       to: email,
       subject: 'Thanks for your enquiry',
       body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
     });
-
-    const result = db
-      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
 
     res.status(201).json({ id: Number(result.lastInsertRowid) });
   });
